@@ -1,0 +1,24 @@
+{
+  "name": "codex-remote-ssh",
+  "version": "0.1.6",
+  "private": true,
+  "type": "module",
+  "description": "Local MCP plugin for SSH remote workspaces from Codex.",
+  "license": "MIT",
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.30.0",
+    "@xterm/addon-fit": "^0.10.0",
+    "@xterm/xterm": "^5.5.0",
+    "ssh2": "^1.17.0",
+    "zod": "^4.1.5"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0"
+  },
+  "scripts": {
+    "smoke": "node tests/password-auth-smoke.mjs"
+  }
+}

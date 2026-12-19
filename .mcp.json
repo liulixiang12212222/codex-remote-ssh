@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "remote-workspace": {
+      "command": "cmd.exe",
+      "cwd": ".",
+      "args": ["/d", "/s", "/c", "call", "./scripts/launch.cmd"],
+      "env_vars": ["CODEX_MCP_NODE_PATH", "CODEX_BROWSER_USE_NODE_PATH", "PATH", "HOME", "USERPROFILE", "LOCALAPPDATA", "SYSTEMROOT", "TEMP", "TMP", "SSH_AUTH_SOCK", "CODEX_THREAD_ID", "CODEX_SESSION_ID", "CODEX_TURN_ID"],
+      "startup_timeout_sec": 30,
+      "tool_timeout_sec": 120
+    }
+  }
+}

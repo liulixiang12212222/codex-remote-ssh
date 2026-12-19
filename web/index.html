@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <meta name="referrer" content="no-referrer">
+    <meta name="color-scheme" content="light dark">
+    <title>Codex Remote SSH</title>
+    <link rel="stylesheet" href="/vendor/xterm.css">
+    <link rel="stylesheet" href="/style.css">
+    <script src="/mcp-bridge.js" defer></script>
+    <script src="/vendor/xterm.js" defer></script>
+    <script src="/vendor/addon-fit.js" defer></script>
+    <script src="/app.js" defer></script>
+  </head>
+<body data-view="workspace">
+    <div class="workspace-shell">
+      <header class="app-header">
+        <div class="app-title">
+          <span class="connection-dot" id="connectionDot" aria-hidden="true"></span>
+          <h1>远程工作区</h1>
+          <span id="connectionStatus" class="connection-status" role="status">正在连接</span>
+        </div>
+        <div class="header-actions">
+          <button type="button" id="manageConnectionsButton" class="secondary-button">连接设置</button>
+          <button type="button" id="openWorkspaceButton" class="primary-button">打开目录</button>
+        </div>
+      </header>
+      <div class="workspace-bar">
+        <label for="workspaceSelect" class="sr-only">当前工作区</label>
+        <select id="workspaceSelect" aria-label="当前工作区" disabled>
+          <option value="">选择远程工作区</option>
+        </select>
+        <button type="button" id="refreshButton" class="text-button" disabled>刷新</button>
+      </div>
+      <div id="notice" class="notice" role="status" hidden>
+        <span id="noticeText"></span>
+        <button type="button" id="noticeDismiss" class="icon-button" aria-label="关闭提示">×</button>
+      </div>
+      <main class="workspace-body">
+        <aside class="file-panel" aria-label="远程文件">
+          <div class="panel-heading">
+            <span>文件</span>
+            <span id="hostLabel" class="muted"></span>
+          </div>
+          <div id="fileTree" class="file-tree" role="tree" aria-label="工作区文件">
+            <p class="empty-copy">打开服务器上的项目目录。</p>
+          </div>
+        </aside>
+        <section class="editor-panel" aria-label="远程文件编辑器">
+          <div class="editor-toolbar">
+            <div class="editor-file-heading">
+              <span id="fileName">文件编辑器</span>
+              <span id="dirtyMarker" class="dirty-marker" hidden aria-label="有未保存修改">●</span>
+            </div>
+            <button type="button" id="saveButton" class="primary-button small-button" disabled>保存</button>
+          </div>
+          <div id="conflictNotice" class="conflict-notice" role="alert" hidden>
+            <span>服务器上的文件已更新。你的编辑内容仍保留在这里。</span>
+            <button type="button" id="reloadFileButton" class="text-button">读取最新版本</button>
+          </div>
+          <div id="editorEmpty" class="editor-empty">
+            <span class="empty-symbol" aria-hidden="true">⌘</span>
+            <p>从左侧选择文件</p>
+            <span class="muted">编辑后按 Ctrl + S 保存到服务器</span>
+          </div>
+          <label class="sr-only" for="fileContent">文件内容</label>
+          <textarea id="fileContent" class="file-content" spellcheck="false" autocapitalize="off" autocorrect="off" wrap="off" hidden disabled></textarea>
+          <div class="editor-status">
+            <span id="filePath" class="truncate"></span>
+            <span id="fileFormat"></span>
+          </div>
+        </section>
+      </main>
+      <section class="terminal-panel" aria-label="远程终端">
+        <div class="terminal-toolbar">
+          <div class="terminal-heading"><span>终端</span><span id="terminalStatus" class="muted">等待工作区</span></div>
+          <div class="terminal-actions">
+            <button type="button" id="terminalReconnect" class="text-button" disabled>重连</button>
+            <button type="button" id="terminalClose" class="text-button" disabled>关闭</button>
+          </div>
+        </div>
+        <div class="terminal-surface"><div id="terminalContainer"></div><p id="terminalEmpty" class="terminal-empty">打开工作区后启动远程终端。</p></div>
+      </section>
+      <footer class="workspace-footer"><span id="workspacePath" class="truncate">尚未选择远程目录</span></footer>
+    </div>
+    <dialog id="workspaceDialog" class="workspace-dialog" aria-labelledby="workspaceDialogTitle">
+      <form id="workspaceForm">
+        <div class="dialog-heading"><h2 id="workspaceDialogTitle">打开远程目录</h2><button type="button" id="closeWorkspaceDialog" class="icon-button" aria-label="关闭">×</button></div>
+        <details id="addHostDetails" class="add-host-details">
+          <summary>添加远程服务器</summary>
+          <div class="host-fields">
+            <label for="hostAliasInput">名称</label><input id="hostAliasInput" autocomplete="off" placeholder="my-server">
+            <label for="hostNameInput">主机名或 IP</label><input id="hostNameInput" autocomplete="off" placeholder="server.example.com">
+            <div class="host-field-pair"><div><label for="hostUserInput">SSH 用户名</label><input id="hostUserInput" autocomplete="username" placeholder="ubuntu"></div><div><label for="hostPortInput">端口</label><input id="hostPortInput" type="number" min="1" max="65535" value="22"></div></div>
+            <label for="hostAuthModeInput">认证方式</label><select id="hostAuthModeInput"><option value="key">密钥</option><option value="agent">SSH agent</option><option value="password">密码</option></select>
+            <label for="hostIdentityInput">私钥文件路径</label><input id="hostIdentityInput" autocomplete="off" placeholder="~/.ssh/id_ed25519">
+            <label for="hostPasswordInput">SSH 密码</label><input id="hostPasswordInput" type="password" autocomplete="new-password" placeholder="仅在密码认证时填写">
+            <p class="host-auth-note">密码由 Windows 当前用户 DPAPI 保护后保存在本机。私钥内容不会复制到 Codex。</p>
+            <p id="hostTestResult" class="host-test-result" role="status" aria-live="polite" hidden></p>
+            <div class="host-actions"><button type="button" id="testHostButton" class="secondary-button">测试连接</button><button type="button" id="saveHostButton" class="primary-button" disabled>测试成功后添加</button></div>
+          </div>
+        </details>
+        <label for="hostSelect">服务器</label>
+        <select id="hostSelect"></select>
+        <label for="remotePathInput">远程目录</label>
+        <div class="path-input-row"><input id="remotePathInput" value="." autocomplete="off" spellcheck="false"><button type="button" id="browseButton" class="secondary-button" disabled>浏览</button></div>
+        <div class="browser-heading"><button type="button" id="parentDirectoryButton" class="text-button" disabled>↑ 上级目录</button><span id="browsePath" class="truncate muted"></span></div>
+        <div id="directoryBrowser" class="directory-browser" aria-label="远程目录列表"><p class="empty-copy">选择服务器，浏览要打开的目录。</p></div>
+        <p id="dialogError" class="dialog-error" role="alert" hidden></p>
+        <div class="dialog-footer"><button type="button" id="cancelWorkspaceDialog" class="secondary-button">取消</button><button type="submit" id="confirmWorkspaceButton" class="primary-button" disabled>打开并绑定当前聊天</button></div>
+      </form>
+    </dialog>
+    <dialog id="connectionsDialog" class="connections-dialog" aria-labelledby="connectionsTitle">
+      <div class="dialog-heading"><div><h2 id="connectionsTitle">连接设置</h2><p class="settings-intro">管理 SSH 连接，并为每台服务器指定默认远程根目录。</p></div><button type="button" id="closeConnectionsDialog" class="icon-button" aria-label="关闭">×</button></div>
+      <section class="saved-connections" aria-labelledby="savedConnectionsTitle">
+        <div class="section-heading"><h3 id="savedConnectionsTitle">已保存的连接</h3><button type="button" id="newConnectionButton" class="text-button">添加连接</button></div>
+        <div id="connectionList" class="connection-list"><p class="empty-copy">正在读取 SSH 连接…</p></div>
+      </section>
+      <form id="connectionForm" class="connection-form" hidden>
+        <div class="section-heading"><h3 id="connectionFormTitle">添加连接</h3></div>
+        <label for="connectionAliasInput">名称</label><input id="connectionAliasInput" required autocomplete="off" placeholder="如：我的超算">
+        <label for="connectionHostnameInput">主机 host</label><input id="connectionHostnameInput" required autocomplete="off" placeholder="login.example.com">
+        <div class="connection-field-pair"><div><label for="connectionPortInput">端口 port</label><input id="connectionPortInput" type="number" min="1" max="65535" value="22" required></div><div><label for="connectionUserInput">用户名 user</label><input id="connectionUserInput" required autocomplete="username" placeholder="your-username"></div></div>
+        <label for="connectionAuthModeInput">认证方式</label><select id="connectionAuthModeInput"><option value="key">密钥</option><option value="agent">SSH agent / ~/.ssh/config</option><option value="password">密码</option></select>
+        <label for="connectionIdentityInput">私钥路径 keyPath</label><input id="connectionIdentityInput" autocomplete="off" placeholder="~/.ssh/id_ed25519">
+        <label for="connectionPasswordInput">SSH 密码</label><input id="connectionPasswordInput" type="password" autocomplete="new-password" placeholder="密码认证时填写，留空可保留已保存密码">
+        <p class="settings-note">密码经 Windows 当前用户 DPAPI 加密后保存在本机。私钥仅保存路径。密码认证暂不支持跳板机。</p>
+        <label for="connectionRemoteRootInput">远程根目录 remoteRoot</label><input id="connectionRemoteRootInput" autocomplete="off" value="~" placeholder="~">
+        <label for="connectionProxyJumpInput">跳板机 ProxyJump（可选）</label><input id="connectionProxyJumpInput" autocomplete="off" placeholder="bastion.example.com">
+        <p id="connectionTestResult" class="host-test-result" role="status" aria-live="polite" hidden></p>
+        <p id="connectionFormError" class="dialog-error" role="alert" hidden></p>
+        <div class="connection-form-actions"><button type="button" id="testConnectionButton" class="secondary-button">测试连接</button><button type="submit" id="saveConnectionButton" class="primary-button" disabled>保存</button></div>
+      </form>
+      <section class="ssh-import-section" aria-labelledby="sshImportTitle">
+        <div class="section-heading"><h3 id="sshImportTitle">从 ~/.ssh/config 导入</h3></div>
+        <p class="settings-note">导入本机 SSH 配置中的主机别名。匹配规则、跳板机和密钥设置继续由 OpenSSH 读取。</p>
+        <div class="ssh-import-actions"><select id="sshConfigAliasSelect" aria-label="SSH 配置中的主机别名"></select><button type="button" id="importSshConfigButton" class="secondary-button" disabled>导入所选</button></div>
+        <p id="sshImportResult" class="host-test-result" role="status" aria-live="polite" hidden></p>
+      </section>
+    </dialog>
+    <dialog id="removeConnectionDialog" class="discard-dialog" aria-labelledby="removeConnectionTitle">
+      <h2 id="removeConnectionTitle">删除 SSH 连接</h2>
+      <p id="removeConnectionMessage"></p>
+      <div class="dialog-footer"><button type="button" id="cancelRemoveConnectionButton" class="secondary-button">取消</button><button type="button" id="confirmRemoveConnectionButton" class="danger-button">删除连接</button></div>
+    </dialog>
+    <dialog id="discardDialog" class="discard-dialog" aria-labelledby="discardTitle">
+      <h2 id="discardTitle">文件有未保存的修改</h2>
+      <p>继续操作会放弃当前编辑内容。</p>
+      <div class="dialog-footer"><button type="button" id="keepEditingButton" class="secondary-button">继续编辑</button><button type="button" id="discardChangesButton" class="primary-button">放弃修改</button></div>
+    </dialog>
+  </body>
+</html>

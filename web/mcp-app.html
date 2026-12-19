@@ -1,0 +1,309 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>远程工作区</title>
+  <style>
+    :root{color-scheme:light dark;font:14px system-ui,sans-serif}body{margin:0;padding:12px;color:CanvasText;background:Canvas}button,input,select,textarea{font:inherit;color:inherit;background:Canvas;border:1px solid color-mix(in srgb,CanvasText 24%,transparent);border-radius:6px;padding:7px}button{cursor:pointer}button:disabled{opacity:.5;cursor:default}.toolbar{display:flex;gap:6px;align-items:center;flex-wrap:wrap}#files{display:grid;gap:4px;margin:12px 0;max-height:220px;overflow:auto}#files button{text-align:left}#editor textarea{width:100%;height:280px;box-sizing:border-box;font:13px ui-monospace,monospace;resize:vertical}#result{white-space:pre-wrap;color:#b54708;min-height:1.4em;margin:8px 0}.muted{opacity:.72}#dirty{color:#b54708}#panel-link[hidden]{display:none}#add-host-details{margin:12px 0}#add-host-details summary{cursor:pointer;font-weight:600}.host-fields{display:grid;gap:6px;padding-top:8px}.host-fields small{opacity:.72}#host-result{margin:2px 0;white-space:pre-wrap;overflow-wrap:anywhere;color:#b54708}
+  </style>
+</head>
+<body>
+  <p id="status" class="muted">正在读取远程工作区</p>
+  <p><a id="panel-link" href="#" target="_blank" rel="noopener noreferrer" hidden>打开完整面板与交互终端</a></p>
+  <details id="add-host-details">
+    <summary>添加远程服务器</summary>
+    <div class="host-fields">
+      <input id="new-host-alias" aria-label="服务器名称" placeholder="名称，例如 my-server">
+      <input id="new-hostname" aria-label="主机名或 IP" placeholder="主机名或 IP">
+      <input id="new-host-user" aria-label="SSH 用户名" placeholder="SSH 用户名">
+      <input id="new-host-port" aria-label="SSH 端口" type="number" min="1" max="65535" value="22">
+      <select id="new-host-auth-mode" aria-label="认证方式"><option value="key">SSH 密钥</option><option value="agent">SSH agent</option></select>
+      <input id="new-host-identity" aria-label="私钥文件路径" placeholder="私钥文件路径">
+      <button id="test-host" type="button">测试连接</button>
+      <button id="add-host" type="button" disabled>测试成功后添加</button>
+      <p id="host-result" role="status"></p>
+      <small>密码认证请在完整本地面板的连接设置中配置。密码不会通过聊天工具传递。</small>
+    </div>
+  </details>
+  <div class="toolbar">
+    <select id="host" aria-label="SSH 服务器"></select>
+    <input id="path" value="." aria-label="服务器目录">
+    <button id="open">打开目录</button>
+    <button id="up" disabled>上级目录</button>
+    <button id="refresh" disabled>刷新</button>
+  </div>
+  <div id="files"></div>
+  <p><strong id="filename"></strong> <span id="dirty"></span></p>
+  <div id="editor"></div>
+  <div class="toolbar"><button id="save" disabled>保存文件</button><button id="discard" disabled>放弃修改</button></div>
+  <pre id="result" role="status" aria-live="polite"></pre>
+  <script>
+    (() => {
+      const elements = Object.fromEntries(['status','panel-link','add-host-details','new-host-alias','new-hostname','new-host-user','new-host-port','new-host-auth-mode','new-host-identity','test-host','add-host','host-result','host','path','open','up','refresh','files','filename','dirty','editor','save','discard','result'].map(id => [id,document.getElementById(id)]));
+      const state = { hosts: [], binding: null, currentPath: '.', file: null, dirty: false, requestId: 0, pending: new Map(), testedHost: null };
+      const supportsOpenAI = Boolean(window.openai && typeof window.openai.callTool === 'function');
+      const supportsPostMessage = typeof window.parent !== 'undefined' && window.parent !== window;
+      const query = new URLSearchParams(window.location.hash.replace(/^#/, ''));
+      let codexThreadId = query.get('thread') || query.get('threadId') || '';
+      let appInitialized = false;
+
+      function sendRpc(method, params = {}) {
+        return new Promise((resolve, reject) => {
+          const id = ++state.requestId;
+          const timer = window.setTimeout(() => { state.pending.delete(id); reject(new Error('Codex 工具调用超时')); }, 120000);
+          state.pending.set(id, { resolve, reject, timer, method });
+          window.parent.postMessage({ jsonrpc: '2.0', id, method, params }, '*');
+        });
+      }
+
+      async function callTool(operation, args = {}) {
+        const toolArgs = { operation, arguments: args };
+        let response;
+        if (supportsOpenAI) {
+          response = await window.openai.callTool('remote_workspace', toolArgs);
+        } else if (supportsPostMessage) {
+          if (!appInitialized) {
+            const initialized = await sendRpc('ui/initialize', {
+              appInfo: { name: 'codex-remote-ssh', version: '0.1.6' },
+              appCapabilities: {},
+              protocolVersion: '2026-01-26',
+            });
+            const hostContext = initialized.hostContext || {};
+            codexThreadId = codexThreadId || hostContext.thread?.id || hostContext.threadId || hostContext.thread_id || '';
+            window.parent.postMessage({ jsonrpc: '2.0', method: 'ui/notifications/initialized' }, '*');
+            appInitialized = true;
+          }
+          const params = { name: 'remote_workspace', arguments: toolArgs };
+          if (codexThreadId) params._meta = { 'x-codex-turn-metadata': { thread_id: codexThreadId } };
+          response = await sendRpc('tools/call', params);
+        } else {
+          throw new Error('此界面需要在 Codex MCP App 中打开');
+        }
+        const structured = response?.structuredContent ?? response?.result?.structuredContent;
+        const data = structured ?? parseContent(response);
+        if (typeof data.threadId === 'string' && data.threadId) codexThreadId = data.threadId;
+        if (response?.isError || response?.result?.isError || data?.error) {
+          const detail = data?.error || parseContent(response).error;
+          throw Object.assign(new Error(detail?.message || '远程操作失败'), detail || {});
+        }
+        return data;
+      }
+
+      function parseContent(response) {
+        const content = response?.content || response?.result?.content || [];
+        const text = content.find(item => item.type === 'text')?.text;
+        if (!text) return {};
+        try { return JSON.parse(text); } catch { return { message: text }; }
+      }
+
+      function parseRpcResult(response, method) {
+        if (response?.error) throw new Error(response.error.message || 'Codex 工具调用失败');
+        if (method === 'ui/initialize') {
+          const hostContext = response.result?.hostContext || {};
+          const toolInfo = hostContext.toolInfo || {};
+          const thread = hostContext._meta?.['x-codex-turn-metadata']?.thread_id
+            || hostContext.metadata?.thread_id
+            || hostContext.thread?.id
+            || toolInfo._meta?.['x-codex-turn-metadata']?.thread_id
+            || toolInfo._meta?.['codex/thread_id']
+            || toolInfo._meta?.['openai/thread_id']
+            || hostContext.threadId
+            || hostContext.thread_id;
+          if (typeof thread === 'string' && thread) codexThreadId = thread;
+        }
+        return response?.result ?? response;
+      }
+
+      window.addEventListener('message', event => {
+        const message = event.data;
+        if (!message || message.jsonrpc !== '2.0') return;
+        if (message.id !== undefined && (message.result !== undefined || message.error !== undefined)) {
+          const pending = state.pending.get(message.id);
+          if (!pending) return;
+          state.pending.delete(message.id);
+          window.clearTimeout(pending.timer);
+          try { pending.resolve(parseRpcResult(message, pending.method)); } catch (error) { pending.reject(error); }
+        }
+      });
+
+      function showError(error) {
+        elements.result.textContent = error?.message || String(error);
+        if (error?.code) elements.result.textContent += ' (' + error.code + ')';
+      }
+
+      function renderHosts() {
+        const selected = elements.host.value;
+        elements.host.replaceChildren();
+        const placeholder = document.createElement('option');
+        placeholder.value = '';
+        placeholder.textContent = state.hosts.length ? '选择服务器' : '请先添加远程服务器';
+        elements.host.append(placeholder);
+        for (const host of state.hosts) {
+          const option = document.createElement('option');
+          option.value = host.alias;
+          option.textContent = host.alias + ' · ' + host.hostname;
+          elements.host.append(option);
+        }
+        if (state.hosts.some(host => host.alias === selected)) elements.host.value = selected;
+        elements.open.disabled = !state.hosts.length;
+        elements.host.disabled = !state.hosts.length;
+      }
+
+      function confirmDiscard() {
+        return !state.dirty || window.confirm('当前文件有未保存的修改。放弃这些修改并继续吗？');
+      }
+
+      function updateFileControls() {
+        elements.save.disabled = !state.file || !state.dirty;
+        elements.discard.disabled = !state.dirty;
+        elements.dirty.textContent = state.dirty ? '未保存' : '';
+      }
+
+      async function loadDirectory(path = '.') {
+        const result = await callTool('directory.list', { path });
+        state.currentPath = result.path || path;
+        elements.path.value = state.currentPath;
+        elements.files.replaceChildren();
+        elements.up.disabled = state.currentPath === '.';
+        elements.refresh.disabled = false;
+        for (const entry of result.entries || []) {
+          const button = document.createElement('button');
+          const directory = entry.type === 'directory' || entry.type === 'dir';
+          button.textContent = (directory ? '📁 ' : '📄 ') + (entry.name || entry.path);
+          button.onclick = () => directory ? navigate(entry.path) : openFile(entry.path);
+          elements.files.append(button);
+        }
+        elements.status.textContent = state.binding ? state.binding.host + ':' + state.binding.root + ' · ' + state.currentPath : state.currentPath;
+      }
+
+      async function navigate(path) {
+        if (!confirmDiscard()) return;
+        try {
+          await loadDirectory(path);
+          state.file = null;
+          state.dirty = false;
+          elements.filename.textContent = '';
+          elements.editor.replaceChildren();
+          updateFileControls();
+          elements.result.textContent = '';
+        } catch (error) { showError(error); }
+      }
+
+      async function openFile(path) {
+        if (!confirmDiscard()) return;
+        try {
+          const result = await callTool('file.read', { path });
+          const textarea = document.createElement('textarea');
+          textarea.value = result.content || '';
+          textarea.setAttribute('aria-label', path);
+          textarea.oninput = () => { state.dirty = textarea.value !== state.file.original; updateFileControls(); };
+          state.file = { path, content: textarea.value, original: textarea.value, sha256: result.sha256, lineEnding: result.lineEnding };
+          state.dirty = false;
+          elements.filename.textContent = path;
+          elements.editor.replaceChildren(textarea);
+          elements.result.textContent = '';
+          updateFileControls();
+        } catch (error) { showError(error); }
+      }
+
+      async function refresh() {
+        if (!confirmDiscard()) return;
+        try { await loadDirectory(state.currentPath); elements.result.textContent = ''; }
+        catch (error) { showError(error); }
+      }
+
+      function parentPath(path) {
+        const clean = path.replace(/\/$/, '');
+        const index = clean.lastIndexOf('/');
+        return index <= 0 ? '.' : clean.slice(0, index);
+      }
+
+      async function openWorkspace() {
+        if (!confirmDiscard()) return;
+        try {
+          const opened = await callTool('workspace.open', { host: elements.host.value, path: elements.path.value.trim() || '.' });
+          const workspace = opened.workspace || opened.binding || opened;
+          state.binding = workspace;
+          await preparePanelLink();
+          state.file = null;
+          state.dirty = false;
+          elements.filename.textContent = '';
+          elements.editor.replaceChildren();
+          updateFileControls();
+          await loadDirectory('.');
+          elements.result.textContent = '';
+        } catch (error) { showError(error); }
+      }
+
+      async function save() {
+        if (!state.file || !state.dirty) return;
+        try {
+          const textarea = elements.editor.querySelector('textarea');
+          const editorContent = textarea.value;
+          let content = editorContent;
+          if (state.file.lineEnding === 'crlf' || state.file.lineEnding === '\r\n') content = content.replace(/\r?\n/g, '\r\n');
+          const result = await callTool('file.write', { path: state.file.path, content, expectedSha256: state.file.sha256 });
+          state.file.sha256 = result.sha256;
+          state.file.original = editorContent;
+          state.dirty = textarea.value !== editorContent;
+          updateFileControls();
+          elements.result.textContent = '已保存';
+        } catch (error) { showError(error); }
+      }
+
+      elements.open.onclick = openWorkspace;
+      function hostValues() { return { alias: elements['new-host-alias'].value.trim(), hostname: elements['new-hostname'].value.trim(), user: elements['new-host-user'].value.trim(), port: Number(elements['new-host-port'].value || 22), authMode: elements['new-host-auth-mode'].value, identityFile: elements['new-host-identity'].value.trim() }; }
+      function sameHost(left, right) { return ['alias','hostname','user','port','authMode','identityFile'].every(key => left[key] === right[key]); }
+      function syncHostAuthFields() { elements['new-host-identity'].disabled = elements['new-host-auth-mode'].value !== 'key'; }
+      function resetHostTest() { elements['add-host'].disabled = true; elements['host-result'].textContent = ''; state.testedHost = null; }
+      for (const input of [elements['new-host-alias'],elements['new-hostname'],elements['new-host-user'],elements['new-host-port'],elements['new-host-auth-mode'],elements['new-host-identity']]) input.addEventListener('input', resetHostTest);
+      elements['new-host-auth-mode'].addEventListener('change', () => { syncHostAuthFields(); resetHostTest(); });
+      elements['test-host'].onclick = async () => {
+        if (state.dirty && !confirmDiscard()) return;
+        resetHostTest(); const testedHost = hostValues(); elements['host-result'].textContent = '正在测试 SSH 连接…'; elements['test-host'].disabled = true;
+        try { const tested = await callTool('host.test', testedHost); const fieldsMatch = sameHost(testedHost, hostValues()); elements['host-result'].textContent = (tested.connected ? '连接成功' : '连接失败') + '（' + tested.elapsedMs + ' ms）' + (tested.message ? ' · ' + tested.message : '') + (fieldsMatch ? '' : ' · 表单内容已变更，请重新测试'); state.testedHost = tested.connected && fieldsMatch ? testedHost : null; elements['add-host'].disabled = !state.testedHost; }
+        catch (error) { showError(error); elements['host-result'].textContent = error.message || '连接测试失败'; }
+        finally { elements['test-host'].disabled = false; }
+      };
+      elements['add-host'].onclick = async () => {
+        elements['add-host'].disabled = true;
+        try { const values = hostValues(); if (!state.testedHost || !sameHost(state.testedHost, values)) throw new Error('请先测试当前连接配置。'); const added = await callTool('host.add', values); state.hosts = state.hosts.filter(host => host.alias !== added.host.alias); state.hosts.push(added.host); renderHosts(); elements['host'].value = added.host.alias; state.testedHost = null; elements['host-result'].textContent = '服务器已添加并通过连接测试'; elements['add-host-details'].open = false; }
+        catch (error) { showError(error); elements['host-result'].textContent = error.message || '添加服务器失败'; elements['add-host'].disabled = false; }
+      };
+      async function preparePanelLink() {
+        try {
+          const panel = await callTool('panel.open');
+          if (!panel.url || !panel.url.startsWith('http://127.0.0.1:')) throw new Error('无法生成本地工作区面板链接');
+          elements['panel-link'].href = panel.url;
+          elements['panel-link'].textContent = '打开完整面板与交互终端';
+          elements['panel-link'].hidden = false;
+        } catch (error) { elements['panel-link'].hidden = true; showError(error); }
+      }
+      elements.refresh.onclick = refresh;
+      elements.up.onclick = () => navigate(parentPath(state.currentPath));
+      elements.save.onclick = save;
+      elements.discard.onclick = () => {
+        const textarea = elements.editor.querySelector('textarea');
+        if (textarea && state.file) textarea.value = state.file.original;
+        state.dirty = false;
+        updateFileControls();
+        elements.result.textContent = '';
+      };
+
+      async function init() {
+        try {
+          const data = await callTool('state');
+          state.hosts = data.hosts || [];
+          state.binding = data.binding || null;
+          await preparePanelLink();
+          renderHosts();
+          if (state.binding) await loadDirectory('.');
+          else elements.status.textContent = state.hosts.length ? '选择服务器并打开远程目录' : '请添加远程服务器';
+        } catch (error) { elements.status.textContent = '连接失败'; showError(error); }
+      }
+      init();
+    })();
+  </script>
+</body>
+</html>
