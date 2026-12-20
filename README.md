@@ -2,56 +2,134 @@
 
 English | [简体中文](./README.zh-CN.md)
 
-Codex stays on this computer. Windows OpenSSH connects it to a Linux server, where project files, commands and the interactive terminal run. Choose a remote directory in this Codex conversation with the remote_workspace tool. That directory becomes the root for this thread.
+Codex Remote SSH connects Codex on Windows to a Linux server over SSH. Browse and edit remote files, search project text, run shell commands, and use an interactive terminal. Each Codex conversation can bind its own remote project directory.
 
-The plugin supplies one `remote_workspace` MCP tool for SSH host discovery, remote workspace selection, browsing, editing, text search, shell commands and an SSH terminal. Its compact tool view is an embedded MCP App. After binding a remote workspace, use “打开完整面板与交互终端” to open the larger local browser panel with a remote file tree, editor and terminal. The plugin runs locally and sends remote operations over SSH.
+The plugin includes an SSH connection manager, a compact MCP App for choosing a remote workspace, and a full local browser panel with a file tree, editor, and terminal. The plugin runs on the Windows computer, while project operations run on the selected remote server.
 
-The plugin also advertises the MCP Structured Settings extension in the plugin settings page. Select **Manage SSH connection** to open the full connection manager for adding, editing, testing, saving, importing and removing hosts. Enter passwords in that connection manager, which uses a masked password field.
+## Features
 
-The Codex plugin package is self-contained and can be installed from this repository or distributed as the `codex-remote-ssh` folder on its own. It includes a marketplace manifest whose source path is the package root.
+| Feature | Description |
+| --- | --- |
+| SSH connections | Add, edit, test, save, remove, and import SSH hosts |
+| Authentication | Use an SSH key, SSH agent, or password |
+| Remote workspaces | Bind a remote directory to the current Codex conversation |
+| File operations | Browse, read, edit, save, and search remote files |
+| Remote commands | Run shell commands in the selected workspace |
+| Interactive terminal | Use an SSH PTY in the remote workspace; password connections support resizing |
+| Browser panel | Manage connections and use the file tree, editor, and terminal |
 
-## Install
+## Requirements
 
-### From a GitHub marketplace
+| Location | Requirements |
+| --- | --- |
+| Windows computer | Windows PowerShell, Windows OpenSSH Client, Node.js 20 or newer, npm, and Codex CLI |
+| Codex desktop app | A current version with plugin settings and MCP App support |
+| Remote server | Linux or a POSIX shell compatible system, an SSH server, Python 3, and Bash for the interactive terminal |
 
-With Git, Node.js 20 or newer, npm and Codex CLI installed, run the following commands.
+## Installation
+
+### Install from the GitHub marketplace
+
+With Git, Node.js 20 or newer, npm, and Codex CLI installed, run these commands in PowerShell.
 
 ```powershell
 codex plugin marketplace add liulixiang12212222/codex-remote-ssh --ref main
 codex plugin add codex-remote-ssh@codex-remote-ssh
 ```
 
-Reload Codex after installation. On the first launch, the plugin installs its locked runtime dependencies using npm. Installation progress appears in the MCP server log, and the initial startup allows up to five minutes. Later launches reuse the installed dependencies.
+Reload Codex after installation. On first launch, the plugin installs its locked runtime dependencies with npm. Installation progress appears in the MCP server log, and the initial startup allows up to five minutes. Later launches reuse the installed dependencies.
 
-The marketplace name is `codex-remote-ssh`, including when the source is GitHub. To refresh the repository snapshot, run the following commands, then reload Codex.
+To refresh the marketplace snapshot and reinstall the plugin, run these commands and reload Codex.
 
 ```powershell
 codex plugin marketplace upgrade codex-remote-ssh
 codex plugin add codex-remote-ssh@codex-remote-ssh
 ```
 
-### From a local checkout
+### Install from a local checkout
 
-From PowerShell in this repository, run `powershell -ExecutionPolicy Bypass -File .\scripts\install.ps1`. The installer uses the repository marketplace manifest, installs plugin dependencies and installs it through the Codex CLI. Reload Codex to load its MCP server and skill. A standalone `codex-remote-ssh` folder installs with the same command from that folder. Its manifest points to itself, so the installer does not need to copy or remove plugin files. When updating, reload Codex after installation so it starts the new plugin version.
+Clone the repository, change to its directory, and run the installer in PowerShell.
+
+```powershell
+git clone https://github.com/liulixiang12212222/codex-remote-ssh.git
+cd codex-remote-ssh
+powershell -ExecutionPolicy Bypass -File .\scripts\install.ps1
+```
+
+You can also download and extract the repository ZIP, then run the installer from the repository root. The script installs npm dependencies, adds the local marketplace, and installs the plugin through Codex CLI. Keep the hidden `.agents` and `.codex-plugin` directories when moving a standalone plugin folder. Reload Codex after installation or update.
 
 ### npm and the public plugin directory
 
-The current release is distributed through the GitHub marketplace. An npm package named `codex-remote-ssh` has yet to be published. Codex supports npm packages as marketplace sources. Listing in the public plugin directory requires submission and review. [Plugin packaging and marketplaces](https://developers.openai.com/plugins/build) · [Submission process](https://developers.openai.com/plugins/deploy/submission)
-
-Requirements are Windows OpenSSH Client, Node.js 20 or newer, Codex CLI and Windows PowerShell. The plugin reads `%USERPROFILE%\.ssh\config` and uses OpenSSH host key verification for SSH-config, key and agent connections. You can also add a host in the Codex panel and choose key, SSH agent or password authentication. Password authentication uses `ssh2` and Windows DPAPI with the current Windows account. The saved state contains only a DPAPI-protected password and an SSH host-key fingerprint. Passwords and private key contents are not returned to Codex tools or settings. Password authentication does not currently support `ProxyJump`.
-
-Remote file operations start Python 3 on the server through SSH. Interactive terminals use a remote PTY through Windows OpenSSH for SSH-config, key and agent connections, or through `ssh2` for password connections. OpenSSH terminal dimensions are set at connection time, while password terminals support resizing.
+The current release is distributed through the GitHub marketplace. An npm package named `codex-remote-ssh` has not been published. Codex supports npm packages as marketplace sources. Listing in the public plugin directory requires submission and review. [Plugin packaging and marketplaces](https://developers.openai.com/plugins/build) · [Submission process](https://developers.openai.com/plugins/deploy/submission)
 
 ## Use
 
-Open **Settings → Plugins → codex-remote-ssh** and select **Manage SSH connection** to add, edit or import a server. The manager provides the host fields and a masked password field. Select **测试连接** (Test connection), then **保存** (Save) after a successful test. The password is protected with Windows DPAPI before it is written to local state. You can open the remote workspace panel to select a saved host and its project directory.
+### Add an SSH connection
 
-You can also call `remote_workspace` with operation `host.test` to test the supplied connection fields, `host.add` to test and save a host, or `hosts` to list available servers. Use `directory.browse` to inspect folders, then `workspace.open` to bind a chosen remote root to this Codex conversation. Subsequent file, search, command and terminal operations use that workspace.
+1. Open **Settings → Plugins → codex-remote-ssh**.
+2. Select **Manage SSH connection** to open the connection manager.
+3. The connection manager currently uses Chinese labels. Choose the control for adding a connection, then enter an alias, host name, port, and user name.
+4. Choose key, SSH agent, or password authentication. For key authentication, enter the path to a private key on the Windows computer. Enter passwords in the masked password field.
+5. Run a connection test and check whether it succeeds.
+6. After a successful test, save the connection. Saving tests it again before storing the connection details.
 
-File saves compare the SHA-256 from the last read, preserve UTF-8 BOM and newline style, then atomically replace the remote file. External edits trigger a conflict and leave the newer file intact.
+The manager can edit or remove saved connections. To import a host from the local SSH configuration, choose its alias in the `~/.ssh/config` import section and use its import control. Importing tests the host and saves it.
 
-## Source
+### Open a remote workspace
 
-This project references ZhangFengshun's DSH Remote SSH plugin and adapts selected POSIX path, shell quoting, file safety and UTF-8 BOM/newline utilities from version 2.4.57 under MIT. Attribution and license details are included in this repository. [Upstream repository](https://github.com/ZhangFengshun/dsh-remote-ssh) · [Third-party notices](./THIRD_PARTY_NOTICES.md) · [License](./LICENSE)
+In a Codex conversation, ask Codex to open the remote workspace panel.
 
-Codex MCP App rendering requires a current desktop session. The local MCP server and CLI packaging can be checked separately from the in-chat presentation, which requires a Codex reload.
+```text
+Open the remote workspace panel
+```
+
+Choose a saved host, browse its directories, and select the project directory. Once bound, file, search, command, and terminal operations use that directory as the workspace root. Use the link below the workspace picker to open the full file tree, editor, and interactive terminal.
+
+You can also ask Codex to open the connection manager.
+
+```text
+Open the SSH connection manager
+```
+
+### Work with a remote project in chat
+
+After binding a remote directory, describe the task in the conversation. For example:
+
+```text
+List the files in the current remote project directory.
+Read the remote project's README.md.
+Search the remote project for TODO.
+Run git status in the remote workspace.
+```
+
+The `remote_workspace` MCP tool supports SSH host management, directory browsing, workspace binding, file reads and writes, search, command execution, and terminal operations.
+
+## Authentication and file saves
+
+Passwords are entered in a masked connection manager field. For password connections, Windows DPAPI protects the password with the current Windows account, and local state stores the protected credential and an SSH host key fingerprint. Tool and settings responses hide passwords and private key contents. Password connections use `ssh2` and do not support `ProxyJump`. SSH config, key, and agent connections use Windows OpenSSH for host key verification.
+
+Interactive terminals run `bash -l` on the remote server. Windows OpenSSH requests a PTY with its dimensions set when the terminal opens. Password connections create the PTY with `ssh2` and can resize it later.
+
+File saves compare the SHA-256 hash from the last read, preserve a UTF-8 BOM and the file's newline style, then atomically replace the remote file. If another process changes the file, the save reports a conflict and leaves the newer remote content intact.
+
+## Troubleshooting
+
+### The connection manager does not appear in Settings
+
+Reload Codex after installing the plugin, then open **Settings → Plugins → codex-remote-ssh → Manage SSH connection**. You can also ask Codex to open the SSH connection manager from a conversation.
+
+### Selecting Manage SSH connection does not open the interface
+
+Fully quit and reopen Codex, then confirm the current plugin version is loaded. The connection manager uses an MCP App launched from the plugin settings action, so the Codex desktop app must support that action.
+
+### The connection test fails
+
+Check the host, port, user name, and authentication method. The remote SSH server must allow password login when using password authentication. For key or agent authentication, verify that the connection works with Windows OpenSSH.
+
+### Remote file operations fail
+
+Check that SSH access works and Python 3 is installed on the remote server. The plugin starts a Python helper over SSH to browse directories and read or write files. The interactive terminal also requires Bash.
+
+## Sources and license
+
+This project adapts selected POSIX path, shell quoting, file safety, UTF-8 BOM, and newline utilities from ZhangFengshun's DSH Remote SSH plugin version 2.4.57, commit `78b908d6ccf1fdac183fc6770458489779587411`, under its MIT license. This Codex version uses MCP tools, MCP Apps, a plugin settings action, and per-conversation remote directory bindings. The upstream project and its full feature set are documented in its repository. Copyright and license details are preserved in this repository. [Upstream repository](https://github.com/ZhangFengshun/dsh-remote-ssh) · [Third-party notices](./THIRD_PARTY_NOTICES.md) · [License](./LICENSE)
