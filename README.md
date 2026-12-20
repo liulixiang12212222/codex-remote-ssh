@@ -18,16 +18,16 @@ With Git, Node.js 20 or newer, npm and Codex CLI installed, run the following co
 
 ```powershell
 codex plugin marketplace add liulixiang12212222/codex-remote-ssh --ref main
-codex plugin add codex-remote-ssh@codex-remote-ssh-local
+codex plugin add codex-remote-ssh@codex-remote-ssh
 ```
 
 Reload Codex after installation. On the first launch, the plugin installs its locked runtime dependencies using npm. Installation progress appears in the MCP server log, and the initial startup allows up to five minutes. Later launches reuse the installed dependencies.
 
-The marketplace name is `codex-remote-ssh-local`, including when the source is GitHub. To refresh the repository snapshot, run the following commands, then reload Codex.
+The marketplace name is `codex-remote-ssh`, including when the source is GitHub. To refresh the repository snapshot, run the following commands, then reload Codex.
 
 ```powershell
-codex plugin marketplace upgrade codex-remote-ssh-local
-codex plugin add codex-remote-ssh@codex-remote-ssh-local
+codex plugin marketplace upgrade codex-remote-ssh
+codex plugin add codex-remote-ssh@codex-remote-ssh
 ```
 
 ### From a local checkout

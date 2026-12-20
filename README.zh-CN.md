@@ -34,16 +34,16 @@
 
 ```powershell
 codex plugin marketplace add liulixiang12212222/codex-remote-ssh --ref main
-codex plugin add codex-remote-ssh@codex-remote-ssh-local
+codex plugin add codex-remote-ssh@codex-remote-ssh
 ```
 
 安装完成后重载 Codex。首次启动会通过 npm 安装锁定版本的运行依赖，进度显示在 MCP server 日志中，首次启动预留最多五分钟。之后启动会复用已安装的依赖。
 
-市场名称为 `codex-remote-ssh-local`，GitHub 来源也使用此名称。更新时执行以下命令，然后重载 Codex。
+市场名称为 `codex-remote-ssh`，GitHub 来源也使用此名称。更新时执行以下命令，然后重载 Codex。
 
 ```powershell
-codex plugin marketplace upgrade codex-remote-ssh-local
-codex plugin add codex-remote-ssh@codex-remote-ssh-local
+codex plugin marketplace upgrade codex-remote-ssh
+codex plugin add codex-remote-ssh@codex-remote-ssh
 ```
 
 ### 从本地仓库安装

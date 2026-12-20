@@ -1,5 +1,5 @@
 {
-  "name": "codex-remote-ssh-local",
+  "name": "codex-remote-ssh",
   "interface": {
     "displayName": "Remote SSH"
   },
