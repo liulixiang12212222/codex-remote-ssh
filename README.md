@@ -12,7 +12,31 @@ The Codex plugin package is self-contained and can be installed from this reposi
 
 ## Install
 
+### From a GitHub marketplace
+
+With Git, Node.js 20 or newer, npm and Codex CLI installed, run the following commands.
+
+```powershell
+codex plugin marketplace add liulixiang12212222/codex-remote-ssh --ref main
+codex plugin add codex-remote-ssh@codex-remote-ssh-local
+```
+
+Reload Codex after installation. On the first launch, the plugin installs its locked runtime dependencies using npm. Installation progress appears in the MCP server log, and the initial startup allows up to five minutes. Later launches reuse the installed dependencies.
+
+The marketplace name is `codex-remote-ssh-local`, including when the source is GitHub. To refresh the repository snapshot, run the following commands, then reload Codex.
+
+```powershell
+codex plugin marketplace upgrade codex-remote-ssh-local
+codex plugin add codex-remote-ssh@codex-remote-ssh-local
+```
+
+### From a local checkout
+
 From PowerShell in this repository, run `powershell -ExecutionPolicy Bypass -File .\scripts\install.ps1`. The installer uses the repository marketplace manifest, installs plugin dependencies and installs it through the Codex CLI. Reload Codex to load its MCP server and skill. A standalone `codex-remote-ssh` folder installs with the same command from that folder. Its manifest points to itself, so the installer does not need to copy or remove plugin files. When updating, reload Codex after installation so it starts the new plugin version.
+
+### npm and the public plugin directory
+
+The current release is distributed through the GitHub marketplace. An npm package named `codex-remote-ssh` has yet to be published. Codex supports npm packages as marketplace sources. Listing in the public plugin directory requires submission and review. [Plugin packaging and marketplaces](https://developers.openai.com/plugins/build) · [Submission process](https://developers.openai.com/plugins/deploy/submission)
 
 Requirements are Windows OpenSSH Client, Node.js 20 or newer, Codex CLI and Windows PowerShell. The plugin reads `%USERPROFILE%\.ssh\config` and uses OpenSSH host key verification for SSH-config, key and agent connections. You can also add a host in the Codex panel and choose key, SSH agent or password authentication. Password authentication uses `ssh2` and Windows DPAPI with the current Windows account. The saved state contains only a DPAPI-protected password and an SSH host-key fingerprint. Passwords and private key contents are not returned to Codex tools or settings. Password authentication does not currently support `ProxyJump`.
 

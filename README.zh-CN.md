@@ -28,6 +28,26 @@
 
 ## 安装
 
+### 通过 GitHub 插件市场安装
+
+本机准备好 Git、Node.js 20 或更新版本、npm 和 Codex CLI 后，在 PowerShell 中执行以下命令。
+
+```powershell
+codex plugin marketplace add liulixiang12212222/codex-remote-ssh --ref main
+codex plugin add codex-remote-ssh@codex-remote-ssh-local
+```
+
+安装完成后重载 Codex。首次启动会通过 npm 安装锁定版本的运行依赖，进度显示在 MCP server 日志中，首次启动预留最多五分钟。之后启动会复用已安装的依赖。
+
+市场名称为 `codex-remote-ssh-local`，GitHub 来源也使用此名称。更新时执行以下命令，然后重载 Codex。
+
+```powershell
+codex plugin marketplace upgrade codex-remote-ssh-local
+codex plugin add codex-remote-ssh@codex-remote-ssh-local
+```
+
+### 从本地仓库安装
+
 使用 Git 获取仓库后，进入仓库根目录，在 PowerShell 中执行以下命令。
 
 ```powershell
@@ -39,6 +59,10 @@ powershell -ExecutionPolicy Bypass -File .\scripts\install.ps1
 也可以下载仓库 ZIP，解压后在仓库根目录执行安装脚本。脚本会安装 npm 依赖、注册本地插件 marketplace，并通过 Codex CLI 安装插件。安装或更新完成后，重载 Codex。
 
 安装清单位于 `.agents/plugins/marketplace.json`，插件定义位于 `.codex-plugin/plugin.json`。移动独立插件文件夹时，请一并保留这些隐藏目录。
+
+### npm 与官方公共插件目录
+
+当前版本通过 GitHub 自定义插件市场分发，`codex-remote-ssh` 同名 npm 包尚待发布。Codex 支持把 npm 包作为 marketplace 的插件来源。要进入官方公共插件目录，需要提交审核，通过后可以在公共目录中发现和安装。[插件打包与市场文档](https://developers.openai.com/plugins/build) · [官方提交说明](https://developers.openai.com/plugins/deploy/submission)
 
 ## 使用
 
