@@ -30,7 +30,7 @@ const browserTokens = new Map();
 const terminals = new Map();
 const { Client } = ssh2;
 const testedHostKeys = new Map();
-const mcp = new McpServer({ name: 'codex-remote-ssh', version: '0.1.6' }, { capabilities: { tools: {}, resources: {}, experimental: { 'openai/settings': { readTool: 'settings.read', updateTool: 'settings.update' } } } });
+const mcp = new McpServer({ name: 'codex-remote-ssh', version: '0.1.8' }, { capabilities: { tools: {}, resources: {}, experimental: { 'openai/settings': { readTool: 'settings.read', updateTool: 'settings.update' } } } });
 
 mcp.registerResource('remote-workspace-panel', 'ui://remote-workspace/panel', {
   title: 'Remote SSH workspace',
