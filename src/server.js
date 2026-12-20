@@ -30,7 +30,7 @@ const browserTokens = new Map();
 const terminals = new Map();
 const { Client } = ssh2;
 const testedHostKeys = new Map();
-const mcp = new McpServer({ name: 'codex-remote-ssh', version: '0.1.8' }, { capabilities: { tools: {}, resources: {}, experimental: { 'openai/settings': { readTool: 'settings.read', updateTool: 'settings.update' } } } });
+const mcp = new McpServer({ name: 'codex-remote-ssh', version: '0.1.9' }, { capabilities: { tools: {}, resources: {}, experimental: { 'openai/settings': { readTool: 'settings.read', updateTool: 'settings.update' } } } });
 
 mcp.registerResource('remote-workspace-panel', 'ui://remote-workspace/panel', {
   title: 'Remote SSH workspace',
@@ -58,7 +58,6 @@ mcp.registerTool('remote_workspace', {
     operation: z.string().describe('hosts, host.test, host.add, host.import, host.remove, directory.browse, state, workspace.open, workspace.bind, workspace.close, panel.open, directory.list, file.read, file.write, search, exec, terminal.open, terminal.poll, terminal.write, terminal.resize, terminal.close'),
     arguments: z.record(z.string(), z.unknown()).optional(),
   },
-  _meta: { ui: { resourceUri: 'ui://remote-workspace/panel' }, 'openai/outputTemplate': 'ui://remote-workspace/panel' },
 }, async ({ operation, arguments: args = {} }, extra) => {
   try {
     const thread = getThreadId(extra._meta) || 'settings';
@@ -324,6 +323,7 @@ async function dispatch(operation, args, thread) {
     return { hosts: [...sshHosts.values()].map(publicHost), workspaces: [...workspaces.values()], binding: workspaces.get(bindings.get(thread)) || null, threadId: thread };
   }
   if (operation === 'workspace.open') {
+    if (!args.host) throw new Error('Choose an SSH host and remote directory to open a workspace. To show the Remote SSH panel, use panel.open.');
     const host = requireHost(args.host);
     const directory = await remote(host, { operation: 'browse', path: args.path || host.remoteRoot || '.' });
     const workspace = { id: randomUUID(), host: host.alias, hostname: host.hostname, name: args.name || path.posix.basename(directory.path) || directory.path, root: directory.path, createdAt: new Date().toISOString() };

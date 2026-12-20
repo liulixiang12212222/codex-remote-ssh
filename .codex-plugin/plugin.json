@@ -1,6 +1,6 @@
 {
   "name": "codex-remote-ssh",
-  "version": "0.1.8",
+  "version": "0.1.9",
   "description": "Open and edit remote SSH workspaces from Codex.",
   "mcpServers": "./.mcp.json",
   "skills": "./skills/",
