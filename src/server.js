@@ -30,7 +30,7 @@ const browserTokens = new Map();
 const terminals = new Map();
 const { Client } = ssh2;
 const testedHostKeys = new Map();
-const mcp = new McpServer({ name: 'codex-remote-ssh', version: '0.1.10' }, { capabilities: { tools: {}, resources: {}, experimental: { 'openai/settings': { readTool: 'settings.read', updateTool: 'settings.update' } } } });
+const mcp = new McpServer({ name: 'codex-remote-ssh', version: '0.1.11' }, { capabilities: { tools: {}, resources: {}, experimental: { 'openai/settings': { readTool: 'settings.read', updateTool: 'settings.update' } } } });
 
 mcp.registerResource('remote-workspace-panel', 'ui://remote-workspace/panel', {
   title: 'Remote SSH workspace',
@@ -92,10 +92,7 @@ mcp.registerTool('settings.read', { title: 'Read Remote SSH settings', inputSche
   mergeStoredHosts({ hosts });
   const saved = connectionSettings.originalAlias ? sshHosts.get(connectionSettings.originalAlias) : [...sshHosts.values()].find((host) => host.manual || host.imported);
   const defaults = saved ? { alias: saved.alias, hostname: saved.hostname, port: saved.port || 22, user: saved.user || '', authMode: saved.authMode || (saved.identityFile ? 'key' : 'agent'), identityFile: saved.identityFile || '', password: '', remoteRoot: saved.remoteRoot || '~', proxyJump: saved.proxyJump || '' } : { alias: '', hostname: '', port: 22, user: '', authMode: 'agent', identityFile: '', password: '', remoteRoot: '~', proxyJump: '' };
-  const layout = [{ kind: 'group', title: 'Remote SSH', items: [
-    { kind: 'tool', tool: 'workspace.panel.open', description: 'Open Remote SSH workspace' },
-    { kind: 'tool', tool: 'connections.open', description: 'Manage SSH connection' },
-  ] }];
+  const layout = [{ kind: 'group', title: 'SSH connection', items: [{ kind: 'tool', tool: 'connections.open', description: 'Manage SSH connection' }] }];
   const visibleValues = Object.fromEntries(Object.keys(connectionSettingProperties).map((key) => [key, saved?.imported && key !== 'remoteRoot' ? defaults[key] : connectionSettings[key] ?? defaults[key]]));
   return { content: [], structuredContent: { schema: { type: 'object', properties: {} }, values: visibleValues, layout } };
 });
@@ -180,15 +177,6 @@ mcp.registerTool('connections.open', {
     structuredContent: { ready: true },
   };
 });
-mcp.registerTool('workspace.panel.open', {
-  title: 'Open Remote SSH workspace',
-  inputSchema: {},
-  outputSchema: z.object({ ready: z.boolean() }),
-  _meta: { ui: { resourceUri: 'ui://remote-workspace/panel' }, 'openai/outputTemplate': 'ui://remote-workspace/panel' },
-}, async () => ({
-  content: [{ type: 'text', text: 'Remote SSH workspace opened.' }],
-  structuredContent: { ready: true },
-}));
 mcp.registerTool('connections.manage', {
   title: 'Manage a saved SSH connection',
   inputSchema: { operation: z.enum(['hosts', 'host.test', 'host.add', 'host.import', 'host.remove']), arguments: z.record(z.string(), z.unknown()).optional() },

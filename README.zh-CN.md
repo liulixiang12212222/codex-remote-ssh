@@ -67,7 +67,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\install.ps1
 ### 添加 SSH 连接
 
 1. 打开 **设置 → 插件 → codex-remote-ssh**。
-2. 点击 **Open Remote SSH workspace** 打开工作区面板，或点击 **Manage SSH connection** 管理连接。
+2. 点击 **Manage SSH connection** 打开连接管理器。
 3. 点击 **添加连接**，填写别名、主机名、端口和用户名。
 4. 选择密钥、SSH agent 或密码认证。使用密钥认证时，填写 Windows 电脑上的私钥路径。密码填写在 **SSH 密码** 输入框中。
 5. 点击 **测试连接**并查看测试结果。

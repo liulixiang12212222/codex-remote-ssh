@@ -67,7 +67,7 @@ The current release is distributed through the GitHub marketplace. An npm packag
 ### Add an SSH connection
 
 1. Open **Settings → Plugins → codex-remote-ssh**.
-2. Select **Open Remote SSH workspace** to open the workspace panel, or **Manage SSH connection** to open the connection manager.
+2. Select **Manage SSH connection** to open the connection manager.
 3. The connection manager currently uses Chinese labels. Choose the control for adding a connection, then enter an alias, host name, port, and user name.
 4. Choose key, SSH agent, or password authentication. For key authentication, enter the path to a private key on the Windows computer. Enter passwords in the masked password field.
 5. Run a connection test and check whether it succeeds.
