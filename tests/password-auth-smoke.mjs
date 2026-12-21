@@ -83,6 +83,9 @@ const mcpClient = new McpClient({ name: 'password-integration', version: '1.0.0'
 
 try {
   await mcpClient.connect(transport);
+  const workspaceAppSource = await readFile(path.join(packageRoot, 'web', 'app.js'), 'utf8');
+  assert.ok(workspaceAppSource.includes("if (!window.Terminal) { d.terminalStatus.textContent = '终端组件未加载'; d.terminalEmpty.hidden = false; d.terminalReconnect.disabled = !state.workspace;"), 'terminal reconnect button remains disabled when xterm is unavailable');
+  assert.ok(workspaceAppSource.includes("catch (error) { d.terminalStatus.textContent = '连接失败'; d.terminalEmpty.hidden = false; d.terminalReconnect.disabled = !state.workspace;"), 'terminal reconnect button remains disabled after connection failure');
 
   const host = { alias: initialAlias, hostname: '127.0.0.1', user: username, port, authMode: 'password', password: clearPassword, remoteRoot: '~' };
   const wrongHost = { ...host, alias: failedAlias, password: 'wrong-synthetic-password' };
@@ -340,8 +343,15 @@ try {
   assert.match(Buffer.from(terminalOutput.data, 'base64').toString('utf8'), /terminal-input-ok/);
   const closed = await invoke('terminal.close', { terminalId: terminal.id });
   assert.equal(closed.closed, terminal.id);
+  const reconnectedTerminal = await invoke('terminal.open', { workspaceId: workspace.id, cwd: '/tmp', cols: 80, rows: 24 });
+  assert.notEqual(reconnectedTerminal.id, terminal.id, 'reconnecting reused the closed terminal session');
+  await delay(50);
+  const reconnectedOutput = await invoke('terminal.poll', { terminalId: reconnectedTerminal.id, offset: reconnectedTerminal.offset });
+  assert.match(Buffer.from(reconnectedOutput.data, 'base64').toString('utf8'), /terminal-ready|terminal-input-ok/);
+  const reclosed = await invoke('terminal.close', { terminalId: reconnectedTerminal.id });
+  assert.equal(reclosed.closed, reconnectedTerminal.id);
 
-  console.log(JSON.stringify({ passed: true, wrongLoginNotSaved: true, passwordAuth: tested.connected, dpapiPersistence: true, ciphertextPersisted: true, plaintextAbsent: true, hostKeyPinned: true, laterReuse: reused.connected, renameReuse: renamedReuse.connected, httpStateRedacted: true, terminal: true }, null, 2));
+  console.log(JSON.stringify({ passed: true, wrongLoginNotSaved: true, passwordAuth: tested.connected, dpapiPersistence: true, ciphertextPersisted: true, plaintextAbsent: true, hostKeyPinned: true, laterReuse: reused.connected, renameReuse: renamedReuse.connected, httpStateRedacted: true, terminal: true, terminalReconnect: true }, null, 2));
 } finally {
   await mcpClient.close().catch(() => {});
   await new Promise((resolve) => sshServer.close(resolve));

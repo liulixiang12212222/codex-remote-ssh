@@ -426,7 +426,7 @@
 
   async function terminalOpen(reopen) {
     if (!state.workspace) return; if (reopen) await closeTerminal(); if (state.terminal) return; d.terminalEmpty.hidden = true; d.terminalReconnect.disabled = true; d.terminalStatus.textContent = '正在启动';
-    if (!window.Terminal) { d.terminalStatus.textContent = '终端组件未加载'; d.terminalEmpty.hidden = false; notice('本地 xterm.js 组件尚未加载'); return; }
+    if (!window.Terminal) { d.terminalStatus.textContent = '终端组件未加载'; d.terminalEmpty.hidden = false; d.terminalReconnect.disabled = !state.workspace; notice('本地 xterm.js 组件尚未加载'); return; }
     let terminal = null;
     try {
       const fitAddon = window.FitAddon && window.FitAddon.FitAddon ? new window.FitAddon.FitAddon() : null;
@@ -436,7 +436,7 @@
       state.terminal = { terminal, fitAddon, id: remote.id, offset: Number(remote.offset || 0), stopped: false, inputQueue: Promise.resolve(), decoder: new TextDecoder() };
       terminal.onData((data) => terminalWrite(data));
       d.terminalStatus.textContent = '已连接'; d.terminalReconnect.disabled = false; d.terminalClose.disabled = false; await pollTerminal();
-    } catch (error) { d.terminalStatus.textContent = '连接失败'; d.terminalEmpty.hidden = false; if (terminal) { terminal.dispose(); d.terminalContainer.replaceChildren(); } notice(error.message || '无法启动远程终端'); await disposeTerminal(); }
+    } catch (error) { d.terminalStatus.textContent = '连接失败'; d.terminalEmpty.hidden = false; d.terminalReconnect.disabled = !state.workspace; d.terminalClose.disabled = true; if (terminal) { terminal.dispose(); d.terminalContainer.replaceChildren(); } notice(error.message || '无法启动远程终端'); await disposeTerminal(); }
   }
   function terminalWrite(data) {
     const terminal = state.terminal; if (!terminal || terminal.stopped) return;
