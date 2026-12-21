@@ -2,7 +2,7 @@
   'use strict';
   const d = {}, state = {
     token: '', threadId: '', requested: '', hosts: [], workspaces: [], binding: null,
-    workspace: null, directory: '', entries: [], file: null, browse: {}, terminal: null, noticeTimer: 0, pollTimer: 0, discardAction: null, testedConnection: null, testedHost: null,
+    workspace: null, directory: '', entries: [], file: null, browse: {}, terminal: null, noticeTimer: 0, pollTimer: 0, filePollTimer: 0, discardAction: null, testedConnection: null, testedHost: null,
   };
   const connectionManagerView = document.body.dataset.view === 'connections';
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
@@ -13,7 +13,7 @@
       initConnectionManager();
       return;
     }
-    const ids = 'connectionDot connectionStatus manageConnectionsButton openWorkspaceButton workspaceSelect refreshButton notice noticeText noticeDismiss hostLabel fileTree fileName dirtyMarker saveButton conflictNotice reloadFileButton editorEmpty fileContent filePath fileFormat terminalStatus terminalReconnect terminalClose terminalContainer terminalEmpty workspacePath workspaceDialog workspaceForm closeWorkspaceDialog cancelWorkspaceDialog addHostDetails hostAliasInput hostNameInput hostUserInput hostPortInput hostAuthModeInput hostIdentityInput hostPasswordInput hostTestResult testHostButton saveHostButton hostSelect remotePathInput browseButton parentDirectoryButton browsePath directoryBrowser dialogError confirmWorkspaceButton connectionsDialog closeConnectionsDialog connectionList newConnectionButton connectionForm connectionFormTitle connectionAliasInput connectionHostnameInput connectionPortInput connectionUserInput connectionAuthModeInput connectionIdentityInput connectionPasswordInput connectionRemoteRootInput connectionProxyJumpInput connectionTestResult connectionFormError testConnectionButton saveConnectionButton sshConfigAliasSelect importSshConfigButton sshImportResult discardDialog keepEditingButton discardChangesButton'.split(' ');
+    const ids = 'connectionDot connectionStatus manageConnectionsButton openWorkspaceButton workspaceSelect refreshButton notice noticeText noticeDismiss hostLabel fileTree fileName dirtyMarker saveButton conflictNotice reloadFileButton editorEmpty fileContent filePath fileFormat fileSyncStatus terminalStatus terminalReconnect terminalClose terminalContainer terminalEmpty workspacePath workspaceDialog workspaceForm closeWorkspaceDialog cancelWorkspaceDialog addHostDetails hostAliasInput hostNameInput hostUserInput hostPortInput hostAuthModeInput hostIdentityInput hostPasswordInput hostTestResult testHostButton saveHostButton hostSelect remotePathInput browseButton parentDirectoryButton browsePath directoryBrowser dialogError confirmWorkspaceButton connectionsDialog closeConnectionsDialog connectionList newConnectionButton connectionForm connectionFormTitle connectionAliasInput connectionHostnameInput connectionPortInput connectionUserInput connectionAuthModeInput connectionIdentityInput connectionPasswordInput connectionRemoteRootInput connectionProxyJumpInput connectionTestResult connectionFormError testConnectionButton saveConnectionButton sshConfigAliasSelect importSshConfigButton sshImportResult discardDialog keepEditingButton discardChangesButton'.split(' ');
     ids.forEach((id) => { d[id] = document.getElementById(id); });
     const query = new URLSearchParams(location.hash.replace(/^#/, ''));
     state.token = query.get('token') || '';
@@ -397,13 +397,14 @@
     });
   }
   async function openFile(entry) {
-    try { const result = await call('file.read', { workspaceId: state.workspace.id, path: entry.path }); const content = normalize(result.content || ''); state.file = Object.assign({}, result, { original: content, content, dirty: false, lineEnding: result.lineEnding || '' }); renderEditor(); renderTree(); }
+    window.clearTimeout(state.filePollTimer);
+    try { const result = await call('file.read', { workspaceId: state.workspace.id, path: entry.path }); const content = normalize(result.content || ''); state.file = Object.assign({}, result, { original: content, content, dirty: false, lineEnding: result.lineEnding || '' }); renderEditor(); renderTree(); watchFile(state.file); }
     catch (error) { notice(error.message || '无法读取文件'); }
   }
   function renderEditor() {
     const file = state.file;
-    if (!file) { d.editorEmpty.hidden = false; d.fileContent.hidden = true; d.fileContent.disabled = true; d.saveButton.disabled = true; d.fileName.textContent = '文件编辑器'; d.filePath.textContent = ''; d.fileFormat.textContent = ''; d.conflictNotice.hidden = true; return; }
-    d.editorEmpty.hidden = true; d.fileContent.hidden = false; d.fileContent.disabled = false; d.fileContent.value = file.content; d.fileName.textContent = basename(file.path); d.filePath.textContent = joinRemotePath(state.workspace.root, file.path); d.fileFormat.textContent = [file.encoding || 'UTF-8', isCrlf(file.lineEnding) ? 'CRLF' : 'LF'].join(' · '); d.conflictNotice.hidden = true; updateDirty();
+    if (!file) { d.editorEmpty.hidden = false; d.fileContent.hidden = true; d.fileContent.disabled = true; d.saveButton.disabled = true; d.fileName.textContent = '文件编辑器'; d.filePath.textContent = ''; d.fileFormat.textContent = ''; d.fileSyncStatus.textContent = ''; d.conflictNotice.hidden = true; return; }
+    d.editorEmpty.hidden = true; d.fileContent.hidden = false; d.fileContent.disabled = false; d.fileContent.value = file.content; d.fileName.textContent = basename(file.path); d.filePath.textContent = joinRemotePath(state.workspace.root, file.path); d.fileFormat.textContent = [file.encoding || 'UTF-8', isCrlf(file.lineEnding) ? 'CRLF' : 'LF'].join(' · '); d.fileSyncStatus.textContent = '自动检查远端更新'; d.conflictNotice.hidden = true; updateDirty();
   }
   function joinRemotePath(root, relative) { return String(root || '').replace(/\/+$/, '') + '/' + String(relative || '').replace(/^\/+/, ''); }
   function basename(path) { return String(path || '').split(/[\\/]/).filter(Boolean).pop() || '文件'; }
@@ -415,13 +416,88 @@
   function updateDirty() { d.dirtyMarker.hidden = !dirty(); d.saveButton.disabled = !dirty(); }
   async function save() {
     const file = state.file; if (!file || !file.dirty || !state.workspace) return; d.saveButton.disabled = true;
-    try { const result = await call('file.write', { workspaceId: state.workspace.id, path: file.path, content: encodeEnding(file.content, file.lineEnding), expectedSha256: file.sha256 }); file.sha256 = result.sha256 || file.sha256; file.original = file.content; file.dirty = false; d.conflictNotice.hidden = true; updateDirty(); notice('文件已保存', true); }
+    try { const result = await call('file.write', { workspaceId: state.workspace.id, path: file.path, content: encodeEnding(file.content, file.lineEnding), expectedSha256: file.sha256 }); file.sha256 = result.sha256 || file.sha256; file.original = file.content; file.dirty = false; file.externalSha256 = ''; d.conflictNotice.hidden = true; updateDirty(); notice('文件已保存', true); }
     catch (error) { if (error.currentSha256 || error.code === 'CONFLICT' || /conflict|changed|modified|冲突|更新/i.test(String(error.code || '') + ' ' + (error.message || ''))) { d.conflictNotice.hidden = false; notice('保存失败：服务器上的文件已更新'); } else notice(error.message || '保存失败'); updateDirty(); }
   }
   async function reloadFile() {
     if (!state.file || !state.workspace) return;
-    try { const result = await call('file.read', { workspaceId: state.workspace.id, path: state.file.path }); const content = normalize(result.content || ''); state.file = Object.assign({}, result, { original: content, content, dirty: false, lineEnding: result.lineEnding || '' }); renderEditor(); renderTree(); notice('已读取服务器上的最新版本', true); }
+    try { const result = await call('file.read', { workspaceId: state.workspace.id, path: state.file.path }); const content = normalize(result.content || ''); state.file = Object.assign({}, result, { original: content, content, dirty: false, lineEnding: result.lineEnding || '', externalSha256: '' }); d.conflictNotice.hidden = true; d.fileSyncStatus.textContent = ''; renderEditor(); renderTree(); watchFile(state.file); notice('已读取服务器上的最新版本', true); }
     catch (error) { notice(error.message || '读取最新版本失败'); }
+  }
+
+  async function watchFile(file) {
+    window.clearTimeout(state.filePollTimer);
+    if (!file || state.file !== file || !state.workspace) return;
+    try {
+      const result = await call('file.stat', { workspaceId: state.workspace.id, path: file.path, expectedSha256: file.sha256 });
+      if (state.file !== file) return;
+      if (result.type !== 'file') {
+        if (file.dirty) {
+          file.externalSha256 = result.sha256 || '';
+          d.conflictNotice.hidden = false;
+          d.fileSyncStatus.textContent = '远端文件已删除或替换，当前草稿已保留';
+        } else {
+          d.conflictNotice.hidden = false;
+          d.fileSyncStatus.textContent = '远端文件已删除或替换';
+        }
+      } else if (!result.unchanged) {
+        if (file.dirty) {
+          if (file.externalSha256 !== result.sha256) notice('服务器上的文件已更新。当前编辑内容已保留，请先比较或读取最新版本。');
+          file.externalSha256 = result.sha256;
+          d.conflictNotice.hidden = false;
+        } else {
+          const latest = await call('file.read', { workspaceId: state.workspace.id, path: file.path, expectedSha256: file.sha256 });
+          if (state.file !== file) return;
+          if (file.dirty) {
+            file.externalSha256 = latest.sha256 || result.sha256;
+            d.conflictNotice.hidden = false;
+            d.fileSyncStatus.textContent = '远端文件已更新，当前草稿已保留';
+            notice('服务器上的文件已更新。当前编辑内容已保留，请先比较或读取最新版本。');
+          } else if (latest.unchanged) {
+            file.sha256 = latest.sha256 || result.sha256;
+            file.externalSha256 = '';
+          } else {
+            const content = normalize(latest.content || '');
+            Object.assign(file, latest, { original: content, content, dirty: false, lineEnding: latest.lineEnding || '', externalSha256: '' });
+            renderEditor();
+            renderTree();
+            d.fileSyncStatus.textContent = '已同步服务器上的文件更新';
+            notice('已同步服务器上的文件更新', true);
+          }
+        }
+      }
+    } catch (error) {
+      if (state.file === file) {
+        if (error.code === 'NOT_FOUND') {
+          d.fileSyncStatus.textContent = '远端文件已删除或替换';
+          d.conflictNotice.hidden = false;
+        } else d.fileSyncStatus.textContent = '同步检查失败';
+      }
+    }
+    if (state.file === file) state.filePollTimer = window.setTimeout(() => watchFile(file), 2000);
+  }
+
+  async function runCommandInTerminal(command, cwd) {
+    if (!state.terminal || state.terminal.stopped) throw new Error('请先打开远程终端，再运行需要实时显示输出的命令。');
+    const started = await call('exec', { command, cwd, stream: true });
+    let offset = 0;
+    let capturedOutput = '';
+    let wasTruncated = false;
+    let result;
+    do {
+      result = await call('terminal.command.poll', { terminalId: started.terminalId, commandId: started.commandId, offset });
+      if (result.output) capturedOutput += result.output;
+      offset = Number(result.offset || offset);
+      if (result.truncated && !wasTruncated) {
+        wasTruncated = true;
+        state.terminal?.terminal.write('\r\n[Codex 命令输出超出缓存上限，较早输出已截断]\r\n');
+      }
+      if (state.terminal?.stopped && !result.done) throw new Error('远程终端已关闭，命令输出读取已停止。');
+      if (!result.done) await new Promise((resolve) => window.setTimeout(resolve, 80));
+    } while (!result.done);
+    if (state.terminal && !state.terminal.stopped) state.terminal.terminal.write('\r\n[Codex 命令结束，退出码 ' + result.exitCode + ']\r\n');
+    if (result.error) throw new Error(result.error);
+    return { cwd: started.cwd, exitCode: result.exitCode, stdout: capturedOutput, stderr: '', streamed: true, truncated: wasTruncated };
   }
 
   async function terminalOpen(reopen) {

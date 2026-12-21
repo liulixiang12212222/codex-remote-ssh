@@ -237,7 +237,19 @@ def _list(request: dict[str, Any]) -> dict[str, Any]:
 
 def _stat(request: dict[str, Any]) -> dict[str, Any]:
     root, lexical, resolved = _require_bound(request)
-    kind, size, modified = _metadata(lexical, follow_symlinks=False)
+    try:
+        kind, size, modified = _metadata(lexical, follow_symlinks=False)
+    except HelperError as exc:
+        if request.get("expectedSha256") and exc.code == "NOT_FOUND":
+            return {"path": _display_path(root, lexical), "type": "missing", "sha256": ""}
+        raise
+    if kind == "file":
+        digest = _sha256_file(resolved)
+        if request.get("expectedSha256") == digest:
+            return {"path": _display_path(root, lexical), "type": kind, "unchanged": True, "sha256": digest}
+        return {"path": _display_path(root, lexical), "type": kind, "size": size, "modifiedAt": modified, "sha256": digest}
+    if request.get("expectedSha256"):
+        return {"path": _display_path(root, lexical), "type": kind, "sha256": ""}
     result: dict[str, Any] = {
         "path": _display_path(root, lexical),
         "name": lexical.name,
@@ -288,14 +300,19 @@ def _decode_text(data: bytes, path: Path) -> tuple[str, str, str]:
 
 def _read(request: dict[str, Any]) -> dict[str, Any]:
     root, lexical, path = _require_bound(request)
+    if request.get("expectedSha256"):
+        current = _stat({"root": request["root"], "path": request.get("path", "."), "expectedSha256": request["expectedSha256"]})
+        if current.get("unchanged"):
+            return {"path": current["path"], "unchanged": True, "sha256": current["sha256"]}
     data = _read_raw(path)
     content, encoding, line_ending = _decode_text(data, path)
+    sha256 = hashlib.sha256(data).hexdigest()
     return {
         "path": _display_path(root, lexical),
         "content": content,
         "encoding": encoding,
         "lineEnding": line_ending,
-        "sha256": hashlib.sha256(data).hexdigest(),
+        "sha256": sha256,
         "size": len(data),
     }
 

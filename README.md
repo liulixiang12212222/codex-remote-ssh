@@ -104,6 +104,8 @@ Run git status in the remote workspace.
 
 The `remote_workspace` MCP tool supports SSH host management, directory browsing, workspace binding, file reads and writes, search, command execution, and terminal operations.
 
+Streamed commands have a two-minute timeout by default. Set timeoutMs from 1,000 to 3,600,000 milliseconds to change it. A timeout disconnects that terminal session, which you can reopen from the panel.
+
 ## Authentication and file saves
 
 Passwords are entered in a masked connection manager field. For password connections, Windows DPAPI protects the password with the current Windows account, and local state stores the protected credential and an SSH host key fingerprint. Tool and settings responses hide passwords and private key contents. Password connections use `ssh2` and do not support `ProxyJump`. SSH config, key, and agent connections use Windows OpenSSH for host key verification.

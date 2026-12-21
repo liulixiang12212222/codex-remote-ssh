@@ -17,6 +17,8 @@ In the full panel, select **打开目录** in the upper-right corner, then expan
 2. Use directory.list, file.read, file.write, search and exec for all project work. Paths are relative to the bound remote root.
 3. Read a file before writing it. Pass its returned sha256 as expectedSha256. Pass null only when creating a file. If write returns CONFLICT, read and review the new version before saving again.
 4. Commands execute on the server with their working directory inside the selected root. Verify the returned cwd before a consequential command.
-5. Open an interactive SSH terminal with terminal.open and use its terminal ID for subsequent input, output and resize requests.
+5. When a user wants command output to appear live in the Remote SSH terminal, first ensure terminal.open has established a terminal for the bound workspace, then call exec with stream: true. Poll terminal.command.poll until done and report the returned exit code. Use normal exec when a live terminal is not open or live display is not requested.
+6. When a file is open in the Remote SSH editor, the panel checks its remote SHA-256 every two seconds. A clean editor reloads changed remote content automatically. If the user has unsaved editor changes, preserve them and show a conflict notice instead of overwriting the draft. This sync applies to files in the selected Remote SSH workspace.
+7. Open an interactive SSH terminal with terminal.open and use its terminal ID for subsequent input, output and resize requests.
 
 Codex handles model requests on this computer. The MCP server sends remote file and command operations over SSH.

@@ -30,7 +30,7 @@ const browserTokens = new Map();
 const terminals = new Map();
 const { Client } = ssh2;
 const testedHostKeys = new Map();
-const mcp = new McpServer({ name: 'codex-remote-ssh', version: '0.1.12' }, { capabilities: { tools: {}, resources: {}, experimental: { 'openai/settings': { readTool: 'settings.read', updateTool: 'settings.update' } } } });
+const mcp = new McpServer({ name: 'codex-remote-ssh', version: '0.1.13' }, { capabilities: { tools: {}, resources: {}, experimental: { 'openai/settings': { readTool: 'settings.read', updateTool: 'settings.update' } } } });
 
 mcp.registerResource('remote-workspace-panel', 'ui://remote-workspace/panel', {
   title: 'Remote SSH workspace',
@@ -53,9 +53,9 @@ mcp.registerResource('ssh-connection-manager', 'ui://remote-workspace/connection
 }));
 mcp.registerTool('remote_workspace', {
   title: 'Remote SSH workspace',
-  description: 'Add an SSH server with a connection test, then open a remote project directory. Browse, edit, search, run commands and use an interactive terminal. Each Codex conversation has its own remote directory binding.',
+  description: 'Add and test SSH servers, then work with a remote project directory. Browse, edit, search and run commands. Use exec with stream:true while the workspace terminal is open to show command output live in the Remote SSH terminal. The editor checks open files for remote changes every two seconds. Each Codex conversation has its own remote directory binding.',
   inputSchema: {
-    operation: z.string().describe('hosts, host.test, host.add, host.import, host.remove, directory.browse, state, workspace.open, workspace.bind, workspace.close, panel.open, directory.list, file.read, file.write, search, exec, terminal.open, terminal.poll, terminal.write, terminal.resize, terminal.close'),
+    operation: z.string().describe('hosts, host.test, host.add, host.import, host.remove, directory.browse, state, workspace.open, workspace.bind, workspace.close, panel.open, directory.list, file.read, file.stat, file.write, search, exec, terminal.open, terminal.poll, terminal.command.poll, terminal.write, terminal.resize, terminal.close'),
     arguments: z.record(z.string(), z.unknown()).optional(),
   },
 }, async ({ operation, arguments: args = {} }, extra) => {
@@ -353,10 +353,11 @@ async function dispatch(operation, args, thread) {
     const workspace = boundWorkspace(args, thread, workspaces, bindings);
     return remote(requireHost(workspace.host), { operation: 'list', root: workspace.root, path: args.path || '.' });
   }
-  if (operation === 'file.read' || operation === 'file.write' || operation === 'search') {
+  if (operation === 'file.read' || operation === 'file.write' || operation === 'file.stat' || operation === 'search') {
     const workspace = boundWorkspace(args, thread, workspaces, bindings);
-    const request = { operation: operation === 'search' ? 'search' : operation.slice(5), root: workspace.root, path: args.path || '.' };
+    const request = { operation: operation === 'search' ? 'search' : operation === 'file.stat' ? 'stat' : operation.slice(5), root: workspace.root, path: args.path || '.' };
     if (operation === 'file.write') Object.assign(request, { content: args.content, expectedSha256: args.expectedSha256 });
+    if ((operation === 'file.read' || operation === 'file.stat') && args.expectedSha256) request.expectedSha256 = args.expectedSha256;
     if (operation === 'search') request.query = args.query || '';
     return remote(requireHost(workspace.host), request);
   }
@@ -365,11 +366,13 @@ async function dispatch(operation, args, thread) {
     const cwd = resolveRemotePath(args.cwd || '.', workspace.root, path.posix);
     const command = String(args.command || '');
     if (!command.trim()) throw new Error('command is required.');
+    if (args.stream === true) return runCommandInTerminal(workspace, command, cwd, thread, clamp(args.timeoutMs, 120000, 1000, 3600000));
     const result = await runSsh(requireHost(workspace.host), 'cd -- ' + shellQuote(cwd) + ' && ( ' + command + ' )', clamp(args.timeoutMs, 120000, 1000, 3600000));
     return { cwd, ...result };
   }
   if (operation === 'terminal.open') return openTerminal(boundWorkspace(args, thread, workspaces, bindings), args, thread);
   if (operation === 'terminal.poll') return pollTerminal(requireTerminal(args.terminalId, thread), args.offset);
+  if (operation === 'terminal.command.poll') return pollTerminalCommand(requireTerminal(args.terminalId, thread), args.commandId, args.offset);
   if (operation === 'terminal.write') return writeTerminal(requireTerminal(args.terminalId, thread), args.data);
   if (operation === 'terminal.resize') return resizeTerminal(requireTerminal(args.terminalId, thread), args.cols, args.rows);
   if (operation === 'terminal.close') {
@@ -887,10 +890,10 @@ async function openTerminal(workspace, args, thread) {
   const host = requireHost(workspace.host);
   if (host.authMode === 'password') return openPasswordTerminal(host, command, workspace, thread, cols, rows);
   const child = spawn(sshExecutable, [...sshArguments(host, { pty: true }), command], { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
-  const terminal = { id: randomUUID(), thread, workspaceId: workspace.id, child, chunks: [], bytes: 0, offset: 0, exitCode: null };
+  const terminal = { id: randomUUID(), thread, workspaceId: workspace.id, child, chunks: [], bytes: 0, offset: 0, exitCode: null, commands: new Map(), activeCommand: null };
   child.stdout.on('data', (chunk) => appendTerminal(terminal, chunk));
   child.stderr.on('data', (chunk) => appendTerminal(terminal, chunk));
-  child.once('close', (code) => { terminal.exitCode = code ?? -1; });
+  child.once('close', (code) => { if (terminal.exitCode === null) terminal.exitCode = code ?? -1; });
   child.once('error', (error) => { appendTerminal(terminal, Buffer.from('\\r\\n[ssh error] ' + error.message)); terminal.exitCode = -1; });
   terminals.set(terminal.id, terminal);
   return { id: terminal.id, cols, rows, offset: terminal.offset };
@@ -906,9 +909,9 @@ async function openPasswordTerminal(host, command, workspace, thread, cols, rows
     throw error;
   }
   channel.write(command + '\n');
-  const terminal = { id: randomUUID(), thread, workspaceId: workspace.id, client, child: channel, passwordChannel: channel, chunks: [], bytes: 0, offset: 0, exitCode: null };
+  const terminal = { id: randomUUID(), thread, workspaceId: workspace.id, client, child: channel, passwordChannel: channel, chunks: [], bytes: 0, offset: 0, exitCode: null, commands: new Map(), activeCommand: null };
   channel.on('data', (chunk) => appendTerminal(terminal, chunk));
-  channel.once('close', () => { terminal.exitCode = 0; client.end(); });
+  channel.once('close', () => { if (terminal.exitCode === null) terminal.exitCode = 0; client.end(); });
   client.once('error', (error) => { appendTerminal(terminal, Buffer.from('\r\n[ssh error] ' + error.message)); terminal.exitCode = -1; client.end(); });
   terminals.set(terminal.id, terminal);
   return { id: terminal.id, cols, rows, offset: terminal.offset };
@@ -919,6 +922,30 @@ function appendTerminal(terminal, value) {
   terminal.offset += bytes.length;
   terminal.bytes += bytes.length;
   while (terminal.bytes > 1024 * 1024) terminal.bytes -= terminal.chunks.shift().bytes.length;
+  const command = terminal.activeCommand;
+  if (!command || command.done) return;
+  command.pending += command.decoder.decode(bytes, { stream: true });
+  const markerIndex = command.pending.indexOf(command.markerPrefix);
+  if (markerIndex >= 0) {
+    const completion = command.pending.slice(markerIndex + command.markerPrefix.length).match(/^(-?\d+)\x07/);
+    if (completion) {
+      command.output += command.pending.slice(0, markerIndex);
+      command.pending = '';
+      finishTerminalCommand(terminal, command, Number(completion[1]));
+      return;
+    }
+  }
+  const safeLength = Math.max(0, command.pending.length - command.markerPrefix.length - 16);
+  command.output += command.pending.slice(0, safeLength);
+  command.pending = command.pending.slice(safeLength);
+  trimCommandOutput(command);
+}
+function trimCommandOutput(command) {
+  if (command.output.length <= 1024 * 1024) return;
+  const removed = command.output.length - 1024 * 1024;
+  command.output = command.output.slice(removed);
+  command.outputBase += removed;
+  command.truncated = true;
 }
 function pollTerminal(terminal, cursorValue) {
   const cursor = Number(cursorValue) || 0;
@@ -926,6 +953,62 @@ function pollTerminal(terminal, cursorValue) {
   if (cursor < oldest) throw new Error('Terminal output buffer expired. Reconnect the terminal.');
   const chunks = terminal.chunks.filter((item) => item.offset + item.bytes.length > cursor).map((item) => item.bytes.subarray(Math.max(0, cursor - item.offset)));
   return { data: Buffer.concat(chunks).toString('base64'), offset: terminal.offset, exited: terminal.exitCode !== null, exitCode: terminal.exitCode };
+}
+function startTerminalCommand(terminal, commandText, cwd, timeoutMs) {
+  if (terminal.activeCommand) throw new Error('A live command is already running in this terminal. Poll it until it finishes before starting another command.');
+  const commandId = randomUUID().replaceAll('-', '');
+  const markerPrefix = String.fromCharCode(27) + ']777;codex-remote-ssh;' + commandId + ';';
+  const command = { id: commandId, markerPrefix, decoder: new TextDecoder(), output: '', pending: '', outputBase: 0, delivered: 0, done: false, exitCode: null, truncated: false, error: '', timeout: null };
+  terminal.commands.set(commandId, command);
+  terminal.activeCommand = command;
+  for (const [id, prior] of terminal.commands) if (terminal.commands.size > 16 && prior.done) terminal.commands.delete(id);
+  const format = '\\033]777;codex-remote-ssh;' + commandId + ';%s\\a';
+  const script = 'cd -- ' + shellQuote(cwd) + ' && { ' + commandText + '; }; __codex_remote_exit=$?; printf ' + shellQuote(format) + ' "$__codex_remote_exit"\\n';
+  writeTerminal(terminal, Buffer.from(script + '\n').toString('base64'));
+  command.timeout = setTimeout(() => terminateTimedOutCommand(terminal, command), timeoutMs);
+  return { streamed: true, terminalId: terminal.id, commandId, cwd };
+}
+function runCommandInTerminal(workspace, command, cwd, thread, timeoutMs) {
+  const terminal = [...terminals.values()].filter((item) => item.thread === thread && item.workspaceId === workspace.id && item.exitCode === null).at(-1);
+  if (!terminal) throw new Error('Start the Remote SSH terminal for this workspace before requesting live command output.');
+  return startTerminalCommand(terminal, command, cwd, timeoutMs);
+}
+function pollTerminalCommand(terminal, commandId, offsetValue) {
+  const command = terminal.commands.get(String(commandId || ''));
+  if (!command) throw new Error('Live command was not found. Start it again from the active Remote SSH terminal.');
+  const offset = Math.max(0, Number(offsetValue) || 0);
+  if (terminal.exitCode !== null && !command.done) {
+    finishTerminalCommand(terminal, command, -1, 'Remote terminal closed before the command completion marker arrived.');
+  }
+  const cursor = Math.max(command.delivered, command.outputBase);
+  const pending = command.output.slice(cursor - command.outputBase);
+  const markerStart = pending.indexOf(command.markerPrefix);
+  const safeEnd = markerStart >= 0 ? cursor + markerStart : command.outputBase + command.output.length;
+  const output = command.output.slice(cursor - command.outputBase, safeEnd - command.outputBase);
+  command.delivered = safeEnd;
+  const result = { commandId: command.id, output, offset: safeEnd, done: command.done, truncated: command.truncated || command.outputBase > 0 };
+  if (command.done) result.exitCode = command.exitCode;
+  if (command.error) result.error = command.error;
+  return result;
+}
+function finishTerminalCommand(terminal, command, exitCode, error = '') {
+  if (command.done) return;
+  command.output += command.pending + command.decoder.decode();
+  command.pending = '';
+  command.done = true;
+  command.exitCode = exitCode;
+  command.error = error;
+  clearTimeout(command.timeout);
+  if (terminal.activeCommand === command) terminal.activeCommand = null;
+  trimCommandOutput(command);
+}
+function terminateTimedOutCommand(terminal, command) {
+  if (command.done) return;
+  finishTerminalCommand(terminal, command, -1, 'Remote command timed out. The SSH terminal was disconnected.');
+  terminal.exitCode = -1;
+  if (terminal.passwordChannel) terminal.passwordChannel.close();
+  else terminal.child.kill();
+  terminal.client?.end();
 }
 function writeTerminal(terminal, value) {
   if (typeof value !== 'string' || value.length > 256 * 1024) throw new Error('Terminal input exceeds 256 KiB.');

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import { generateKeyPairSync, randomUUID } from 'node:crypto';
-import { spawn } from 'node:child_process';
+import { createHash, generateKeyPairSync, randomUUID } from 'node:crypto';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -35,6 +35,9 @@ const { privateKey } = generateKeyPairSync('rsa', {
 });
 
 const sshServer = new SshServer({ hostKeys: [privateKey] }, (connection) => {
+  connection.on('error', (error) => {
+    if (error.code !== 'ECONNRESET') throw error;
+  });
   connection.on('authentication', (context) => {
     authAttempts.push({ method: context.method, username: context.username, password: context.password });
     const expectedPassword = context.username === username ? clearPassword : context.username === replacementUsername ? replacementPassword : null;
@@ -56,8 +59,27 @@ const sshServer = new SshServer({ hostKeys: [privateKey] }, (connection) => {
       session.on('shell', (acceptShell) => {
         const channel = acceptShell();
         channel.write('terminal-ready\r\n');
+        let buffered = '';
         channel.on('data', (chunk) => {
-          if (chunk.length > 0) channel.write('terminal-input-ok\r\n');
+          buffered += chunk.toString('utf8');
+          const lines = buffered.split('\n');
+          buffered = lines.pop() || '';
+          for (const line of lines) {
+            if (line.includes('codex-remote-ssh;')) {
+              if (line.includes('timeout-smoke')) {
+                channel.write('waiting-for-timeout\r\n');
+                continue;
+              }
+              if (line.includes('disconnect-smoke')) {
+                channel.exit(0);
+                channel.end('partial-before-disconnect\r\n');
+                continue;
+              }
+              const exitCode = line.includes('smoke-fail') ? 7 : 0;
+              const commandOutput = line.includes('smoke-ok') ? 'streamed-smoke-ok\r\n' : line.includes('smoke-fail') ? 'streamed-smoke-fail\r\n' : 'terminal-input-ok\r\n';
+              channel.write(commandOutput + '\u001b]777;codex-remote-ssh;' + line.split('codex-remote-ssh;')[1].split(';')[0] + ';' + exitCode + '\u0007\r\n');
+            } else if (line.trim()) channel.write('terminal-input-ok\r\n');
+          }
         });
       });
     });
@@ -348,6 +370,88 @@ try {
   await delay(50);
   const reconnectedOutput = await invoke('terminal.poll', { terminalId: reconnectedTerminal.id, offset: reconnectedTerminal.offset });
   assert.match(Buffer.from(reconnectedOutput.data, 'base64').toString('utf8'), /terminal-ready|terminal-input-ok/);
+  const streamed = await invoke('exec', { workspaceId: workspace.id, cwd: '/tmp', command: 'echo smoke-ok', stream: true });
+  let streamOffset = 0;
+  let streamOutput = '';
+  let streamResult;
+  do {
+    streamResult = await invoke('terminal.command.poll', { terminalId: streamed.terminalId, commandId: streamed.commandId, offset: streamOffset });
+    streamOutput += streamResult.output;
+    streamOffset = streamResult.offset;
+    if (!streamResult.done) await delay(10);
+  } while (!streamResult.done);
+  assert.match(streamOutput, /streamed-smoke-ok/);
+  assert.equal(streamResult.exitCode, 0);
+  const streamedTerminalOutput = await invoke('terminal.poll', { terminalId: streamed.terminalId, offset: reconnectedTerminal.offset });
+  assert.match(Buffer.from(streamedTerminalOutput.data, 'base64').toString('utf8'), /streamed-smoke-ok/, 'live command output was not added to the terminal panel output buffer');
+  const streamFailure = await invoke('exec', { workspaceId: workspace.id, cwd: '/tmp', command: 'echo smoke-fail', stream: true });
+  let failureOffset = 0;
+  let failureResult;
+  do {
+    failureResult = await invoke('terminal.command.poll', { terminalId: streamFailure.terminalId, commandId: streamFailure.commandId, offset: failureOffset });
+    failureOffset = failureResult.offset;
+    if (!failureResult.done) await delay(10);
+  } while (!failureResult.done);
+  assert.equal(failureResult.exitCode, 7, 'streaming failed to preserve the remote exit code');
+  const streamedAgain = await invoke('exec', { workspaceId: workspace.id, cwd: '/tmp', command: 'echo smoke-ok', stream: true });
+  assert.ok(streamedAgain.commandId, 'a second streamed command could not start');
+  let againOffset = 0;
+  let againResult;
+  let againOutput = '';
+  do {
+    againResult = await invoke('terminal.command.poll', { terminalId: streamedAgain.terminalId, commandId: streamedAgain.commandId, offset: againOffset });
+    againOutput += againResult.output;
+    againOffset = againResult.offset;
+    if (!againResult.done) await delay(10);
+  } while (!againResult.done);
+  assert.match(againOutput, /streamed-smoke-ok/, 'a streamed command could not run after a failed command');
+  assert.equal(againResult.exitCode, 0);
+  const disconnected = await invoke('exec', { workspaceId: workspace.id, cwd: '/tmp', command: 'echo disconnect-smoke', stream: true });
+  let disconnectedResult;
+  do {
+    disconnectedResult = await invoke('terminal.command.poll', { terminalId: disconnected.terminalId, commandId: disconnected.commandId, offset: disconnectedResult?.offset || 0 });
+    if (!disconnectedResult.done) await delay(10);
+  } while (!disconnectedResult.done);
+  assert.equal(disconnectedResult.exitCode, -1, 'a disconnected terminal without a completion marker was reported as a successful command');
+  assert.match(disconnectedResult.error, /completion marker/, 'a premature terminal close did not explain the failed streamed command');
+  const timeoutTerminal = await invoke('terminal.open', { workspaceId: workspace.id, cwd: '/tmp', cols: 80, rows: 24 });
+  const timedOut = await invoke('exec', { workspaceId: workspace.id, cwd: '/tmp', command: 'echo timeout-smoke', stream: true, timeoutMs: 1000 });
+  let timeoutResult;
+  do {
+    timeoutResult = await invoke('terminal.command.poll', { terminalId: timedOut.terminalId, commandId: timedOut.commandId, offset: timeoutResult?.offset || 0 });
+    if (!timeoutResult.done) await delay(25);
+  } while (!timeoutResult.done);
+  assert.equal(timeoutResult.exitCode, -1, 'a streamed command timeout was reported as successful');
+  assert.match(timeoutResult.error, /timed out/, 'a streamed command timeout did not report its timeout');
+  assert.equal(timeoutTerminal.id, timedOut.terminalId);
+  const helperRun = (request) => {
+    const script = 'import json,sys,runpy; namespace=runpy.run_path(sys.argv[1], run_name="remote_helper");\ntry:\n result=namespace["_dispatch"](json.loads(sys.stdin.readline())); print(json.dumps({"result":result}))\nexcept namespace["HelperError"] as error:\n print(json.dumps({"error":{"message":error.message}})); sys.exit(1)';
+    const input = JSON.stringify({ root: isolatedRoot, ...request });
+    const output = spawnSync('python', ['-c', script, path.join(packageRoot, 'src', 'remote-helper.py')], { input, encoding: 'utf8' });
+    const response = JSON.parse(output.stdout);
+    if (output.status !== 0) throw new Error(response.error?.message || output.stderr);
+    return response.result;
+  };
+  const remoteFilePath = 'codex-remote-ssh-smoke-' + randomUUID() + '.txt';
+  const localFilePath = path.join(isolatedRoot, remoteFilePath);
+  const initialContent = 'codex remote file before\n';
+  const initialHash = createHash('sha256').update(initialContent).digest('hex');
+  assert.throws(() => helperRun({ operation: 'stat', path: remoteFilePath }), /does not exist/);
+  const firstRead = helperRun({ operation: 'write', path: remoteFilePath, content: initialContent, expectedSha256: null });
+  assert.equal(firstRead.sha256, initialHash);
+  assert.equal(helperRun({ operation: 'stat', path: remoteFilePath, expectedSha256: initialHash }).unchanged, true);
+  const updatedContent = 'Codex updated remote file content\n';
+  await writeFile(localFilePath, updatedContent, 'utf8');
+  const updatedHash = createHash('sha256').update(updatedContent).digest('hex');
+  const changedStat = helperRun({ operation: 'stat', path: remoteFilePath, expectedSha256: initialHash });
+  assert.notEqual(changedStat.sha256, initialHash, 'remote file change was not detected by hash');
+  assert.equal(changedStat.sha256, updatedHash);
+  assert.equal(helperRun({ operation: 'read', path: remoteFilePath, expectedSha256: initialHash }).content, updatedContent);
+  await writeFile(localFilePath, initialContent, 'utf8');
+  assert.equal(helperRun({ operation: 'read', path: remoteFilePath, expectedSha256: initialHash }).unchanged, true, 'a file that reverted after hash polling returned an empty body');
+  await import('node:fs/promises').then(({ unlink }) => unlink(localFilePath));
+  const missingStat = helperRun({ operation: 'stat', path: remoteFilePath, expectedSha256: initialHash });
+  assert.equal(missingStat.type, 'missing', 'remote file deletion was not reported by file.stat');
   const reclosed = await invoke('terminal.close', { terminalId: reconnectedTerminal.id });
   assert.equal(reclosed.closed, reconnectedTerminal.id);
 
